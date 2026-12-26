@@ -127,3 +127,111 @@ def test_quoted_sentence_boundaries_can_span_streamed_deltas() -> None:
     answer = "He shouted, 'This is a complete sentence!'"
 
     assert _stream(f"{question}\t{answer} Next", chunk_size=1) == [question, answer, "Next"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "नमस्ते, आपका ऑर्डर आज भेज दिया गया है। यह कल शाम तक पहुँच जाएगा। कृपया",
+            ("नमस्ते, आपका ऑर्डर आज भेज दिया गया है। यह कल शाम तक पहुँच जाएगा।", "कृपया"),
+        ),
+        (
+            "আপনার অর্ডার আজ পাঠানো হয়েছে। এটি কাল সন্ধ্যায় পৌঁছাবে। অনুগ্রহ",
+            ("আপনার অর্ডার আজ পাঠানো হয়েছে। এটি কাল সন্ধ্যায় পৌঁছাবে।", "অনুগ্রহ"),
+        ),
+        (
+            "पहला वाक्य पूरा हुआ।दूसरा वाक्य यहाँ है।बाकी",
+            ("पहला वाक्य पूरा हुआ।दूसरा वाक्य यहाँ है।", "बाकी"),
+        ),
+    ],
+    ids=["hindi", "bengali", "hindi_no_space"],
+)
+def test_danda_text_splits_after_complete_sentences(text: str, expected: tuple[str, str]) -> None:
+    assert get_sentence_based_splitter()(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "नमस्ते, आपका ऑर्डर आज भेज दिया गया है। यह कल शाम तक पहुँच जाएगा। कृपया",
+        "আপনার অর্ডার আজ পাঠানো হয়েছে। এটি কাল সন্ধ্যায় পৌঁছাবে। অনুগ্রহ",
+    ],
+    ids=["hindi", "bengali"],
+)
+@pytest.mark.parametrize("chunk_size", [1, 3, 7])
+def test_danda_text_is_spoken_sentence_by_sentence(text: str, chunk_size: int) -> None:
+    spoken = _stream(text, chunk_size, min_sentence_length=10)
+
+    assert len(spoken) > 1
+    assert " ".join(spoken).split() == text.split()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "यह पहला वाक्य है॥ यह दूसरा वाक्य है॥ शेष",
+            ("यह पहला वाक्य है॥ यह दूसरा वाक्य है॥", "शेष"),
+        ),
+        (
+            "यह पहला वाक्य है।। यह दूसरा वाक्य है।। शेष",
+            ("यह पहला वाक्य है।। यह दूसरा वाक्य है।।", "शेष"),
+        ),
+    ],
+    ids=["double_danda", "repeated_danda"],
+)
+def test_double_and_repeated_dandas_stay_with_sentence(
+    text: str, expected: tuple[str, str]
+) -> None:
+    assert get_sentence_based_splitter(5)(text) == expected
+
+
+def test_repeated_danda_stays_together_across_streamed_deltas() -> None:
+    sentence = "यह पहला वाक्य है।।"
+
+    assert _stream(f"{sentence} अगला", chunk_size=1, min_sentence_length=5) == [
+        sentence,
+        "अगला",
+    ]
+
+
+@pytest.mark.parametrize("quotes", ['""', "“”", "‘’", "''"])
+def test_quoted_danda_sentence_is_emitted_before_next_sentence(quotes: str) -> None:
+    sentence = f"उसने कहा, {quotes[0]}यह पूरा वाक्य है।{quotes[1]}"
+
+    assert get_sentence_based_splitter()(sentence + " अगला") == (sentence, "अगला")
+
+
+def test_danda_split_waits_for_text_after_closing_punctuation() -> None:
+    split = get_sentence_based_splitter(5)
+    sentence = "उसने कहा, “यह पूरा वाक्य है।"
+
+    assert split(sentence) == ("", sentence)
+    assert split(sentence + "” ") == ("", sentence + "” ")
+    assert split(sentence + "”अगला ") == (sentence + "”", "अगला ")
+
+
+def test_danda_split_respects_min_sentence_length() -> None:
+    text = "नमस्ते। अगला"
+
+    assert get_sentence_based_splitter(20)(text) == ("", text)
+    assert get_sentence_based_splitter(5)(text) == ("नमस्ते।", "अगला")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "The weather is sunny today. It will rain tomorrow. Bring",
+            ("The weather is sunny today. It will rain tomorrow.", "Bring"),
+        ),
+        (
+            "今天天气很好，阳光明媚。明天会下雨，记得带伞。我们",
+            ("今天天气很好，阳光明媚。明天会下雨，记得带伞。", "我们"),
+        ),
+    ],
+    ids=["english", "chinese"],
+)
+def test_english_and_chinese_splitting_is_unchanged(text: str, expected: tuple[str, str]) -> None:
+    assert get_sentence_based_splitter()(text) == expected
